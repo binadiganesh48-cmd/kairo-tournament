@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Kairo Tournament</title>
-  <meta name="description" content="Kairo Tournament — Simple Roblox player registration, host invites, and tournament bracket." />
+  <meta name="description" content="Kairo Tournament — Simple Roblox player registration, host invites, and tournament bracket with Supabase online sync." />
   <style>
     :root {
       --bg: #f8fafc;
@@ -85,7 +85,7 @@
       border: 1px solid var(--border);
       border-radius: 12px;
       padding: 12px 14px;
-      margin-bottom: 16px;
+      margin-bottom: 12px;
       display: flex;
       flex-wrap: wrap;
       align-items: center;
@@ -318,6 +318,15 @@
       font-size: 0.85rem;
       padding: 24px 8px;
     }
+    pre.sql-box {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px;
+      font-size: 0.75rem;
+      overflow-x: auto;
+      margin: 10px 0 0;
+    }
     .toast {
       position: fixed;
       bottom: 18px;
@@ -342,6 +351,7 @@
         <p class="subtitle">Register with your Roblox username &bull; Host invites players on Roblox</p>
       </div>
       <div class="header-right">
+        <span class="stat-pill" id="sync-pill">Local Mode</span>
         <span class="stat-pill" id="stat-total">0 Players</span>
         <span class="stat-pill" id="stat-invited">0 Invited</span>
         <span class="stat-pill" id="stat-ready">0 Ready</span>
@@ -353,9 +363,10 @@
       <div class="host-status" id="host-status-text">
         Host Control: Unlocked <span>(You have full control)</span>
       </div>
-      <div id="host-controls-area" class="actions">
-        <input id="host-pin-input" type="password" maxlength="20" placeholder="Set or enter Host PIN..." style="max-width:170px;padding:6px 10px;font-size:0.82rem;" />
-        <button id="host-action-btn" type="button" class="btn btn-sm btn-primary">Lock with PIN</button>
+      <div class="actions">
+        <button id="refresh-btn" type="button" class="btn btn-sm hidden">Refresh</button>
+        <input id="host-pin-input" type="password" maxlength="20" placeholder="Set Host PIN to lock..." style="max-width:165px;padding:6px 10px;font-size:0.82rem;" />
+        <button id="host-action-btn" type="button" class="btn btn-sm btn-primary">Lock Host Mode</button>
       </div>
     </div>
 
@@ -363,6 +374,7 @@
       <button type="button" class="tab-btn active" data-tab="register">1. Register</button>
       <button type="button" class="tab-btn" id="tab-btn-invites" data-tab="invites">2. Invite on Roblox</button>
       <button type="button" class="tab-btn" data-tab="bracket">3. Bracket</button>
+      <button type="button" class="tab-btn host-only" id="tab-btn-supabase" data-tab="supabase">4. Supabase Sync</button>
     </nav>
 
     <!-- TAB 1: REGISTER -->
@@ -429,36 +441,115 @@
         <div id="bracket-wrap" class="bracket-wrap"></div>
       </div>
     </section>
+
+    <!-- TAB 4: SUPABASE ONLINE SYNC (HOST ONLY) -->
+    <section id="panel-supabase" class="tab-panel hidden">
+      <div class="card">
+        <h2>Connect Supabase (Online Shared Database)</h2>
+        <p class="desc">
+          Connect your Supabase project so players can register from any phone or computer into one shared tournament list.
+        </p>
+        <div class="form-row" style="margin-bottom: 10px;">
+          <input id="sb-url" type="url" placeholder="Supabase Project URL (https://xxxxx.supabase.co)" />
+          <input id="sb-key" type="password" placeholder="Supabase Anon / Publishable Key" />
+        </div>
+        <div class="actions">
+          <button id="sb-save-btn" type="button" class="btn btn-primary">Connect &amp; Sync</button>
+          <button id="sb-disconnect-btn" type="button" class="btn btn-danger">Disconnect</button>
+        </div>
+        <div id="sb-status" style="margin-top:10px;font-size:0.82rem;color:var(--muted);"></div>
+      </div>
+
+      <div class="card">
+        <div class="toolbar">
+          <div>
+            <h2 style="margin:0;">Supabase SQL Setup</h2>
+            <p class="desc" style="margin:2px 0 0;">Run this once in your Supabase Dashboard &rarr; SQL Editor.</p>
+          </div>
+          <button id="copy-sql-btn" type="button" class="btn btn-sm btn-primary">Copy SQL</button>
+        </div>
+        <pre class="sql-box" id="sql-preview"></pre>
+      </div>
+    </section>
   </div>
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
   <script>
+    // Optional: Hardcode your Supabase Project URL and Anon Key here for everyone who opens the site
+    const DEFAULT_SUPABASE_URL = '';
+    const DEFAULT_SUPABASE_KEY = '';
+
     const STORAGE_KEY = 'kairo_tournament_v2';
+    const SB_SQL = `create table if not exists public.kairo_players (
+  id uuid primary key default gen_random_uuid(),
+  username text not null unique,
+  note text default '',
+  status text not null default 'pending',
+  created_at timestamptz default now()
+);
+
+create table if not exists public.kairo_state (
+  id text primary key default 'main',
+  server_link text default '',
+  bracket jsonb default '[]'::jsonb,
+  updated_at timestamptz default now()
+);
+
+insert into public.kairo_state (id) values ('main') on conflict (id) do nothing;
+
+alter table public.kairo_players enable row level security;
+alter table public.kairo_state enable row level security;
+
+create policy "Public read players" on public.kairo_players for select using (true);
+create policy "Public insert players" on public.kairo_players for insert with check (true);
+create policy "Public update players" on public.kairo_players for update using (true);
+create policy "Public delete players" on public.kairo_players for delete using (true);
+
+create policy "Public read state" on public.kairo_state for select using (true);
+create policy "Public update state" on public.kairo_state for update using (true);`;
+
     let state = loadState();
     let activeTab = 'register';
     let activeFilter = 'all';
     let searchQuery = '';
+    let syncTimer = null;
 
     function loadState() {
       try {
         const raw = localStorage.getItem(STORAGE_KEY) || localStorage.getItem('kairo_tournament_v1');
-        if (!raw) return { serverLink: '', hostPin: '', hostLocked: false, players: [], bracket: [] };
+        if (!raw) {
+          return {
+            serverLink: '',
+            hostPin: '',
+            hostLocked: false,
+            sbUrl: DEFAULT_SUPABASE_URL,
+            sbKey: DEFAULT_SUPABASE_KEY,
+            players: [],
+            bracket: []
+          };
+        }
         const parsed = JSON.parse(raw);
         return {
           serverLink: parsed.serverLink || '',
           hostPin: parsed.hostPin || '',
           hostLocked: Boolean(parsed.hostLocked),
+          sbUrl: parsed.sbUrl || DEFAULT_SUPABASE_URL,
+          sbKey: parsed.sbKey || DEFAULT_SUPABASE_KEY,
           players: Array.isArray(parsed.players) ? parsed.players : [],
           bracket: Array.isArray(parsed.bracket) ? parsed.bracket : []
         };
       } catch {
-        return { serverLink: '', hostPin: '', hostLocked: false, players: [], bracket: [] };
+        return { serverLink: '', hostPin: '', hostLocked: false, sbUrl: DEFAULT_SUPABASE_URL, sbKey: DEFAULT_SUPABASE_KEY, players: [], bracket: [] };
       }
     }
 
-    function saveState() {
+    function saveLocal() {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    }
+
+    function hasSupabase() {
+      return Boolean(state.sbUrl && state.sbKey);
     }
 
     function isHost() {
@@ -470,7 +561,7 @@
       el.textContent = msg;
       el.style.display = 'block';
       clearTimeout(showToast._t);
-      showToast._t = setTimeout(() => { el.style.display = 'none'; }, 2200);
+      showToast._t = setTimeout(() => { el.style.display = 'none'; }, 2400);
     }
 
     function isValidRobloxUsername(name) {
@@ -504,13 +595,72 @@
       ta.style.opacity = '0';
       document.body.appendChild(ta);
       ta.select();
-      try {
-        document.execCommand('copy');
-        showToast(msg);
-      } catch {
-        showToast('Copy failed');
-      }
+      try { document.execCommand('copy'); showToast(msg); } catch { showToast('Copy failed'); }
       document.body.removeChild(ta);
+    }
+
+    // Supabase REST helper
+    async function sbFetch(path, options = {}) {
+      const base = state.sbUrl.replace(/\/+$/, '');
+      const res = await fetch(`${base}/rest/v1/${path}`, {
+        ...options,
+        headers: {
+          apikey: state.sbKey,
+          Authorization: `Bearer ${state.sbKey}`,
+          'Content-Type': 'application/json',
+          ...(options.headers || {})
+        }
+      });
+      if (!res.ok) {
+        const text = await res.text();
+        throw new Error(text || `HTTP ${res.status}`);
+      }
+      const txt = await res.text();
+      return txt ? JSON.parse(txt) : null;
+    }
+
+    async function syncFromSupabase(quiet = false) {
+      if (!hasSupabase()) return;
+      try {
+        const [players, stateRows] = await Promise.all([
+          sbFetch('kairo_players?select=id,username,note,status,created_at&order=created_at.asc'),
+          sbFetch('kairo_state?id=eq.main&select=server_link,bracket')
+        ]);
+        state.players = Array.isArray(players) ? players : [];
+        if (Array.isArray(stateRows) && stateRows[0]) {
+          state.serverLink = stateRows[0].server_link || '';
+          state.bracket = Array.isArray(stateRows[0].bracket) ? stateRows[0].bracket : [];
+        }
+        saveLocal();
+        renderAll();
+        document.getElementById('sync-pill').textContent = 'Supabase Online';
+        document.getElementById('sync-pill').style.color = 'var(--success)';
+        if (!quiet) showToast('Synced with Supabase');
+      } catch (err) {
+        document.getElementById('sync-pill').textContent = 'Sync Error';
+        document.getElementById('sync-pill').style.color = 'var(--danger)';
+        if (!quiet) showToast('Supabase sync failed: check URL/key & SQL');
+      }
+    }
+
+    async function saveStateToSupabase() {
+      if (!hasSupabase()) return;
+      await sbFetch('kairo_state?id=eq.main', {
+        method: 'PATCH',
+        body: JSON.stringify({
+          server_link: state.serverLink,
+          bracket: state.bracket,
+          updated_at: new Date().toISOString()
+        })
+      });
+    }
+
+    function startAutoSync() {
+      clearInterval(syncTimer);
+      if (hasSupabase()) {
+        syncFromSupabase(true);
+        syncTimer = setInterval(() => syncFromSupabase(true), 5000);
+      }
     }
 
     function renderHostBar() {
@@ -518,18 +668,28 @@
       const pinInput = document.getElementById('host-pin-input');
       const actionBtn = document.getElementById('host-action-btn');
       const inviteTabBtn = document.getElementById('tab-btn-invites');
+      const sbTabBtn = document.getElementById('tab-btn-supabase');
+      const refreshBtn = document.getElementById('refresh-btn');
+
+      refreshBtn.classList.toggle('hidden', !hasSupabase());
+      if (!hasSupabase()) {
+        document.getElementById('sync-pill').textContent = 'Local Mode';
+        document.getElementById('sync-pill').style.color = '';
+      }
 
       if (isHost()) {
         statusEl.innerHTML = 'Host Control: Unlocked <span>(You have full control)</span>';
         pinInput.placeholder = state.hostPin ? 'Enter PIN to lock...' : 'Set Host PIN to lock...';
         actionBtn.textContent = 'Lock Host Mode';
         inviteTabBtn.classList.remove('hidden');
+        sbTabBtn.classList.remove('hidden');
       } else {
         statusEl.innerHTML = 'Player View <span>(Host controls locked)</span>';
         pinInput.placeholder = 'Enter Host PIN...';
         actionBtn.textContent = 'Unlock Host';
         inviteTabBtn.classList.add('hidden');
-        if (activeTab === 'invites') {
+        sbTabBtn.classList.add('hidden');
+        if (activeTab === 'invites' || activeTab === 'supabase') {
           activeTab = 'register';
         }
       }
@@ -551,6 +711,12 @@
       document.getElementById('stat-invited').textContent = `${state.players.filter(p => p.status === 'invited').length} Invited`;
       document.getElementById('stat-ready').textContent = `${state.players.filter(p => p.status === 'ready').length} Ready`;
       document.getElementById('server-link').value = state.serverLink || '';
+      document.getElementById('sb-url').value = state.sbUrl || '';
+      document.getElementById('sb-key').value = state.sbKey || '';
+      document.getElementById('sql-preview').textContent = SB_SQL;
+      document.getElementById('sb-status').textContent = hasSupabase()
+        ? `Connected to ${state.sbUrl}`
+        : 'Not connected yet. Using browser localStorage.';
       renderRoster();
       renderInvites();
       renderBracket();
@@ -609,12 +775,9 @@
       `).join('');
     }
 
-    function generateBracket() {
+    async function generateBracket() {
       if (!isHost()) return showToast('Unlock Host Control first.');
-      if (state.players.length < 2) {
-        showToast('Register at least 2 players first.');
-        return;
-      }
+      if (state.players.length < 2) return showToast('Register at least 2 players first.');
       const list = state.players.map(p => p.username).sort(() => Math.random() - 0.5);
       let size = 2;
       while (size < list.length) size *= 2;
@@ -640,8 +803,9 @@
       }
       state.bracket = rounds;
       propagate();
-      saveState();
+      saveLocal();
       renderBracket();
+      try { await saveStateToSupabase(); } catch {}
       showToast('Bracket generated!');
     }
 
@@ -698,34 +862,26 @@
     document.getElementById('host-action-btn').addEventListener('click', () => {
       const pinInput = document.getElementById('host-pin-input');
       const val = pinInput.value.trim();
-
       if (isHost()) {
-        if (!state.hostPin && !val) {
-          showToast('Enter a PIN first to lock Host Mode.');
-          return;
-        }
-        if (val) {
-          state.hostPin = val;
-        }
+        if (!state.hostPin && !val) return showToast('Enter a PIN first to lock Host Mode.');
+        if (val) state.hostPin = val;
         state.hostLocked = true;
         pinInput.value = '';
-        saveState();
+        saveLocal();
         renderAll();
         showToast('Host Mode locked (Player View)');
       } else {
-        if (!val || val !== state.hostPin) {
-          showToast('Incorrect Host PIN');
-          return;
-        }
+        if (!val || val !== state.hostPin) return showToast('Incorrect Host PIN');
         state.hostLocked = false;
         pinInput.value = '';
-        saveState();
+        saveLocal();
         renderAll();
         showToast('Host Control unlocked!');
       }
     });
 
-    // Events
+    document.getElementById('refresh-btn').addEventListener('click', () => syncFromSupabase(false));
+
     document.querySelectorAll('.tab-btn').forEach(btn => {
       btn.addEventListener('click', () => {
         activeTab = btn.dataset.tab;
@@ -733,7 +889,7 @@
       });
     });
 
-    document.getElementById('register-form').addEventListener('submit', e => {
+    document.getElementById('register-form').addEventListener('submit', async e => {
       e.preventDefault();
       const err = document.getElementById('reg-error');
       const username = document.getElementById('reg-username').value.trim();
@@ -750,40 +906,72 @@
         return;
       }
       err.style.display = 'none';
-      state.players.push({
-        id: crypto.randomUUID ? crypto.randomUUID() : String(Date.now() + Math.random()),
-        username,
-        note,
-        status: 'pending'
-      });
-      saveState();
-      e.target.reset();
-      renderAll();
-      showToast(`Registered ${username}`);
+
+      if (hasSupabase()) {
+        try {
+          const inserted = await sbFetch('kairo_players', {
+            method: 'POST',
+            headers: { Prefer: 'return=representation' },
+            body: JSON.stringify({ username, note, status: 'pending' })
+          });
+          if (Array.isArray(inserted) && inserted[0]) state.players.push(inserted[0]);
+          saveLocal();
+          e.target.reset();
+          renderAll();
+          showToast(`Registered ${username} online!`);
+        } catch (ex) {
+          err.textContent = 'Could not register online (username may already exist).';
+          err.style.display = 'block';
+        }
+      } else {
+        state.players.push({
+          id: crypto.randomUUID ? crypto.randomUUID() : String(Date.now() + Math.random()),
+          username,
+          note,
+          status: 'pending'
+        });
+        saveLocal();
+        e.target.reset();
+        renderAll();
+        showToast(`Registered ${username}`);
+      }
     });
 
-    document.getElementById('roster-list').addEventListener('click', e => {
+    document.getElementById('roster-list').addEventListener('click', async e => {
       if (!isHost()) return;
       const btn = e.target.closest('button[data-remove]');
       if (!btn) return;
-      state.players = state.players.filter(p => p.id !== btn.dataset.remove);
-      saveState();
+      const id = btn.dataset.remove;
+      state.players = state.players.filter(p => p.id !== id);
+      saveLocal();
       renderAll();
+      if (hasSupabase()) {
+        try { await sbFetch(`kairo_players?id=eq.${encodeURIComponent(id)}`, { method: 'DELETE' }); } catch {}
+      }
     });
 
-    document.getElementById('clear-all-btn').addEventListener('click', () => {
+    document.getElementById('clear-all-btn').addEventListener('click', async () => {
       if (!isHost()) return;
       state.players = [];
       state.bracket = [];
-      saveState();
+      saveLocal();
       renderAll();
+      if (hasSupabase()) {
+        try {
+          await sbFetch('kairo_players?id=not.is.null', { method: 'DELETE' });
+          await saveStateToSupabase();
+        } catch {}
+      }
       showToast('Cleared all players');
     });
 
+    let linkTimer = null;
     document.getElementById('server-link').addEventListener('input', e => {
       if (!isHost()) return;
       state.serverLink = e.target.value.trim();
-      saveState();
+      saveLocal();
+      clearTimeout(linkTimer);
+      linkTimer = setTimeout(() => { saveStateToSupabase().catch(() => {}); }, 500);
     });
 
     document.getElementById('copy-invite-msg-btn').addEventListener('click', () => {
@@ -810,7 +998,7 @@
       });
     });
 
-    document.getElementById('invite-list').addEventListener('click', e => {
+    document.getElementById('invite-list').addEventListener('click', async e => {
       if (!isHost()) return;
       const copyBtn = e.target.closest('button[data-copy]');
       if (copyBtn) {
@@ -822,14 +1010,22 @@
         const p = state.players.find(x => x.id === cycleBtn.dataset.cycle);
         if (!p) return;
         p.status = p.status === 'pending' ? 'invited' : p.status === 'invited' ? 'ready' : 'pending';
-        saveState();
+        saveLocal();
         renderAll();
+        if (hasSupabase()) {
+          try {
+            await sbFetch(`kairo_players?id=eq.${encodeURIComponent(p.id)}`, {
+              method: 'PATCH',
+              body: JSON.stringify({ status: p.status })
+            });
+          } catch {}
+        }
       }
     });
 
     document.getElementById('generate-bracket-btn').addEventListener('click', generateBracket);
 
-    document.getElementById('bracket-wrap').addEventListener('click', e => {
+    document.getElementById('bracket-wrap').addEventListener('click', async e => {
       if (!isHost()) return;
       const slot = e.target.closest('.slot[data-p]');
       if (!slot) return;
@@ -837,11 +1033,37 @@
       const match = state.bracket[r][m];
       match.winner = match.winner === p ? null : p;
       propagate();
-      saveState();
+      saveLocal();
       renderBracket();
+      try { await saveStateToSupabase(); } catch {}
+    });
+
+    document.getElementById('sb-save-btn').addEventListener('click', async () => {
+      const url = document.getElementById('sb-url').value.trim();
+      const key = document.getElementById('sb-key').value.trim();
+      if (!url || !key) return showToast('Enter both Supabase URL and Anon Key.');
+      state.sbUrl = url;
+      state.sbKey = key;
+      saveLocal();
+      await syncFromSupabase(false);
+      startAutoSync();
+    });
+
+    document.getElementById('sb-disconnect-btn').addEventListener('click', () => {
+      state.sbUrl = '';
+      state.sbKey = '';
+      clearInterval(syncTimer);
+      saveLocal();
+      renderAll();
+      showToast('Disconnected Supabase (Local Mode)');
+    });
+
+    document.getElementById('copy-sql-btn').addEventListener('click', () => {
+      copyText(SB_SQL, 'Copied Supabase SQL!');
     });
 
     renderAll();
+    startAutoSync();
   </script>
 </body>
 </html>
