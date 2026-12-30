@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Kairo Tournament</title>
-  <meta name="description" content="Kairo Tournament — Simple Roblox player registration, host invites, and tournament bracket with Supabase online sync." />
+  <meta name="description" content="Kairo Tournament — Simple Roblox player registration, host invites, and tournament bracket." />
   <style>
     :root {
       --bg: #f8fafc;
@@ -347,7 +347,7 @@
   <div class="container">
     <header class="header">
       <div>
-        <h1>Kairo Tournament</h1>
+        <h1 id="app-title">Kairo Tournament</h1>
         <p class="subtitle">Register with your Roblox username &bull; Host invites players on Roblox</p>
       </div>
       <div class="header-right">
@@ -359,20 +359,22 @@
     </header>
 
     <!-- Host Control Bar -->
-    <div class="host-bar">
+    <div class="host-bar" id="host-bar">
       <div class="host-status" id="host-status-text">
-        Host Control: Unlocked <span>(You have full control)</span>
+        Host Control: Active <span>(You control everything)</span>
       </div>
       <div class="actions">
+        <button id="copy-player-link-btn" type="button" class="btn btn-sm host-only">Copy Player Link</button>
+        <button id="toggle-reg-btn" type="button" class="btn btn-sm host-only">Registration: Open</button>
         <button id="refresh-btn" type="button" class="btn btn-sm hidden">Refresh</button>
-        <input id="host-pin-input" type="password" maxlength="20" placeholder="Set Host PIN to lock..." style="max-width:165px;padding:6px 10px;font-size:0.82rem;" />
-        <button id="host-action-btn" type="button" class="btn btn-sm btn-primary">Lock Host Mode</button>
+        <input id="host-pin-input" type="password" maxlength="20" placeholder="Set PIN to lock..." style="max-width:140px;padding:6px 10px;font-size:0.82rem;" />
+        <button id="host-action-btn" type="button" class="btn btn-sm btn-primary">Lock</button>
       </div>
     </div>
 
     <nav class="tabs" aria-label="Navigation">
       <button type="button" class="tab-btn active" data-tab="register">1. Register</button>
-      <button type="button" class="tab-btn" id="tab-btn-invites" data-tab="invites">2. Invite on Roblox</button>
+      <button type="button" class="tab-btn host-only" id="tab-btn-invites" data-tab="invites">2. Invite on Roblox</button>
       <button type="button" class="tab-btn" data-tab="bracket">3. Bracket</button>
       <button type="button" class="tab-btn host-only" id="tab-btn-supabase" data-tab="supabase">4. Supabase Sync</button>
     </nav>
@@ -381,12 +383,12 @@
     <section id="panel-register" class="tab-panel">
       <div class="card">
         <h2>Register with Roblox Username</h2>
-        <p class="desc">Enter your exact Roblox username so the host can invite you on Roblox.</p>
+        <p class="desc" id="reg-desc">Enter your exact Roblox username so the host can invite you on Roblox.</p>
         <form id="register-form" novalidate>
           <div class="form-row">
             <input id="reg-username" type="text" maxlength="20" placeholder="Roblox username (e.g. Builderman_99)" required />
             <input id="reg-note" type="text" maxlength="30" placeholder="Nickname / Note (optional)" />
-            <button type="submit" class="btn btn-primary">Join Tournament</button>
+            <button type="submit" id="reg-submit-btn" class="btn btn-primary">Join Tournament</button>
           </div>
           <div id="reg-error" class="error"></div>
         </form>
@@ -434,7 +436,10 @@
             <h2 style="margin:0;">Tournament Bracket</h2>
             <p class="desc" id="bracket-desc" style="margin:2px 0 0;">Click a player in any match to advance them.</p>
           </div>
-          <button id="generate-bracket-btn" type="button" class="btn btn-primary host-only">Generate Bracket</button>
+          <div class="actions host-only">
+            <button id="reset-bracket-btn" type="button" class="btn btn-sm btn-danger">Reset Bracket</button>
+            <button id="generate-bracket-btn" type="button" class="btn btn-primary">Generate Bracket</button>
+          </div>
         </div>
 
         <div id="champion-box" class="champion-box"></div>
@@ -476,11 +481,11 @@
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
   <script>
-    // Optional: Hardcode your Supabase Project URL and Anon Key here for everyone who opens the site
     const DEFAULT_SUPABASE_URL = '';
     const DEFAULT_SUPABASE_KEY = '';
-
     const STORAGE_KEY = 'kairo_tournament_v2';
+    const isPlayerModeParam = new URLSearchParams(window.location.search).get('mode') === 'player';
+
     const SB_SQL = `create table if not exists public.kairo_players (
   id uuid primary key default gen_random_uuid(),
   username text not null unique,
@@ -492,6 +497,7 @@
 create table if not exists public.kairo_state (
   id text primary key default 'main',
   server_link text default '',
+  reg_open boolean default true,
   bracket jsonb default '[]'::jsonb,
   updated_at timestamptz default now()
 );
@@ -521,6 +527,7 @@ create policy "Public update state" on public.kairo_state for update using (true
         if (!raw) {
           return {
             serverLink: '',
+            regOpen: true,
             hostPin: '',
             hostLocked: false,
             sbUrl: DEFAULT_SUPABASE_URL,
@@ -532,6 +539,7 @@ create policy "Public update state" on public.kairo_state for update using (true
         const parsed = JSON.parse(raw);
         return {
           serverLink: parsed.serverLink || '',
+          regOpen: parsed.regOpen !== false,
           hostPin: parsed.hostPin || '',
           hostLocked: Boolean(parsed.hostLocked),
           sbUrl: parsed.sbUrl || DEFAULT_SUPABASE_URL,
@@ -540,7 +548,7 @@ create policy "Public update state" on public.kairo_state for update using (true
           bracket: Array.isArray(parsed.bracket) ? parsed.bracket : []
         };
       } catch {
-        return { serverLink: '', hostPin: '', hostLocked: false, sbUrl: DEFAULT_SUPABASE_URL, sbKey: DEFAULT_SUPABASE_KEY, players: [], bracket: [] };
+        return { serverLink: '', regOpen: true, hostPin: '', hostLocked: false, sbUrl: DEFAULT_SUPABASE_URL, sbKey: DEFAULT_SUPABASE_KEY, players: [], bracket: [] };
       }
     }
 
@@ -553,6 +561,7 @@ create policy "Public update state" on public.kairo_state for update using (true
     }
 
     function isHost() {
+      if (isPlayerModeParam) return false;
       return !state.hostLocked;
     }
 
@@ -599,7 +608,6 @@ create policy "Public update state" on public.kairo_state for update using (true
       document.body.removeChild(ta);
     }
 
-    // Supabase REST helper
     async function sbFetch(path, options = {}) {
       const base = state.sbUrl.replace(/\/+$/, '');
       const res = await fetch(`${base}/rest/v1/${path}`, {
@@ -611,10 +619,7 @@ create policy "Public update state" on public.kairo_state for update using (true
           ...(options.headers || {})
         }
       });
-      if (!res.ok) {
-        const text = await res.text();
-        throw new Error(text || `HTTP ${res.status}`);
-      }
+      if (!res.ok) throw new Error(await res.text() || `HTTP ${res.status}`);
       const txt = await res.text();
       return txt ? JSON.parse(txt) : null;
     }
@@ -624,11 +629,12 @@ create policy "Public update state" on public.kairo_state for update using (true
       try {
         const [players, stateRows] = await Promise.all([
           sbFetch('kairo_players?select=id,username,note,status,created_at&order=created_at.asc'),
-          sbFetch('kairo_state?id=eq.main&select=server_link,bracket')
+          sbFetch('kairo_state?id=eq.main&select=server_link,reg_open,bracket')
         ]);
         state.players = Array.isArray(players) ? players : [];
         if (Array.isArray(stateRows) && stateRows[0]) {
           state.serverLink = stateRows[0].server_link || '';
+          state.regOpen = stateRows[0].reg_open !== false;
           state.bracket = Array.isArray(stateRows[0].bracket) ? stateRows[0].bracket : [];
         }
         saveLocal();
@@ -636,7 +642,7 @@ create policy "Public update state" on public.kairo_state for update using (true
         document.getElementById('sync-pill').textContent = 'Supabase Online';
         document.getElementById('sync-pill').style.color = 'var(--success)';
         if (!quiet) showToast('Synced with Supabase');
-      } catch (err) {
+      } catch {
         document.getElementById('sync-pill').textContent = 'Sync Error';
         document.getElementById('sync-pill').style.color = 'var(--danger)';
         if (!quiet) showToast('Supabase sync failed: check URL/key & SQL');
@@ -649,6 +655,7 @@ create policy "Public update state" on public.kairo_state for update using (true
         method: 'PATCH',
         body: JSON.stringify({
           server_link: state.serverLink,
+          reg_open: state.regOpen,
           bracket: state.bracket,
           updated_at: new Date().toISOString()
         })
@@ -664,13 +671,14 @@ create policy "Public update state" on public.kairo_state for update using (true
     }
 
     function renderHostBar() {
+      const hostBar = document.getElementById('host-bar');
       const statusEl = document.getElementById('host-status-text');
       const pinInput = document.getElementById('host-pin-input');
       const actionBtn = document.getElementById('host-action-btn');
-      const inviteTabBtn = document.getElementById('tab-btn-invites');
-      const sbTabBtn = document.getElementById('tab-btn-supabase');
       const refreshBtn = document.getElementById('refresh-btn');
+      const toggleRegBtn = document.getElementById('toggle-reg-btn');
 
+      hostBar.classList.toggle('hidden', isPlayerModeParam);
       refreshBtn.classList.toggle('hidden', !hasSupabase());
       if (!hasSupabase()) {
         document.getElementById('sync-pill').textContent = 'Local Mode';
@@ -678,25 +686,28 @@ create policy "Public update state" on public.kairo_state for update using (true
       }
 
       if (isHost()) {
-        statusEl.innerHTML = 'Host Control: Unlocked <span>(You have full control)</span>';
-        pinInput.placeholder = state.hostPin ? 'Enter PIN to lock...' : 'Set Host PIN to lock...';
-        actionBtn.textContent = 'Lock Host Mode';
-        inviteTabBtn.classList.remove('hidden');
-        sbTabBtn.classList.remove('hidden');
+        statusEl.innerHTML = 'Host Control: Active <span>(You control everything)</span>';
+        pinInput.placeholder = state.hostPin ? 'PIN to lock...' : 'Set PIN to lock...';
+        actionBtn.textContent = 'Lock';
+        toggleRegBtn.textContent = state.regOpen ? 'Registration: Open' : 'Registration: Closed';
       } else {
         statusEl.innerHTML = 'Player View <span>(Host controls locked)</span>';
         pinInput.placeholder = 'Enter Host PIN...';
         actionBtn.textContent = 'Unlock Host';
-        inviteTabBtn.classList.add('hidden');
-        sbTabBtn.classList.add('hidden');
-        if (activeTab === 'invites' || activeTab === 'supabase') {
-          activeTab = 'register';
-        }
+        if (activeTab === 'invites' || activeTab === 'supabase') activeTab = 'register';
       }
 
       document.querySelectorAll('.host-only').forEach(el => {
         el.classList.toggle('hidden', !isHost());
       });
+
+      const regDisabled = !state.regOpen;
+      document.getElementById('reg-username').disabled = regDisabled;
+      document.getElementById('reg-note').disabled = regDisabled;
+      document.getElementById('reg-submit-btn').disabled = regDisabled;
+      document.getElementById('reg-desc').textContent = regDisabled
+        ? 'Registration is currently closed by the host.'
+        : 'Enter your exact Roblox username so the host can invite you on Roblox.';
 
       document.getElementById('bracket-desc').textContent = isHost()
         ? 'Click a player in any match to advance them.'
@@ -858,7 +869,21 @@ create policy "Public update state" on public.kairo_state for update using (true
       }).join('');
     }
 
-    // Host Control toggle
+    document.getElementById('copy-player-link-btn').addEventListener('click', () => {
+      const url = new URL(window.location.href);
+      url.searchParams.set('mode', 'player');
+      copyText(url.toString(), 'Copied Player Registration Link!');
+    });
+
+    document.getElementById('toggle-reg-btn').addEventListener('click', async () => {
+      if (!isHost()) return;
+      state.regOpen = !state.regOpen;
+      saveLocal();
+      renderAll();
+      try { await saveStateToSupabase(); } catch {}
+      showToast(state.regOpen ? 'Registration opened' : 'Registration closed');
+    });
+
     document.getElementById('host-action-btn').addEventListener('click', () => {
       const pinInput = document.getElementById('host-pin-input');
       const val = pinInput.value.trim();
@@ -891,6 +916,7 @@ create policy "Public update state" on public.kairo_state for update using (true
 
     document.getElementById('register-form').addEventListener('submit', async e => {
       e.preventDefault();
+      if (!state.regOpen) return showToast('Registration is closed.');
       const err = document.getElementById('reg-error');
       const username = document.getElementById('reg-username').value.trim();
       const note = document.getElementById('reg-note').value.trim();
@@ -919,7 +945,7 @@ create policy "Public update state" on public.kairo_state for update using (true
           e.target.reset();
           renderAll();
           showToast(`Registered ${username} online!`);
-        } catch (ex) {
+        } catch {
           err.textContent = 'Could not register online (username may already exist).';
           err.style.display = 'block';
         }
@@ -1024,6 +1050,15 @@ create policy "Public update state" on public.kairo_state for update using (true
     });
 
     document.getElementById('generate-bracket-btn').addEventListener('click', generateBracket);
+
+    document.getElementById('reset-bracket-btn').addEventListener('click', async () => {
+      if (!isHost()) return;
+      state.bracket = [];
+      saveLocal();
+      renderBracket();
+      try { await saveStateToSupabase(); } catch {}
+      showToast('Bracket reset');
+    });
 
     document.getElementById('bracket-wrap').addEventListener('click', async e => {
       if (!isHost()) return;
