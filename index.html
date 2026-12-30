@@ -13,7 +13,6 @@
       --muted: #64748b;
       --border: #e2e8f0;
       --primary: #2563eb;
-      --primary-hover: #1d4ed8;
       --primary-text: #ffffff;
       --soft: #f1f5f9;
       --success: #16a34a;
@@ -28,7 +27,6 @@
         --muted: #94a3b8;
         --border: #1e293b;
         --primary: #3b82f6;
-        --primary-hover: #2563eb;
         --primary-text: #ffffff;
         --soft: #1e293b;
         --success: #22c55e;
@@ -55,7 +53,7 @@
       align-items: center;
       justify-content: space-between;
       gap: 12px;
-      margin-bottom: 18px;
+      margin-bottom: 14px;
     }
     h1 {
       margin: 0;
@@ -68,10 +66,11 @@
       font-size: 0.875rem;
       color: var(--muted);
     }
-    .stats {
+    .header-right {
       display: flex;
-      gap: 8px;
       flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
     }
     .stat-pill {
       background: var(--card);
@@ -80,6 +79,26 @@
       padding: 6px 12px;
       font-size: 0.8rem;
       font-weight: 600;
+    }
+    .host-bar {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px 14px;
+      margin-bottom: 16px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .host-status {
+      font-size: 0.84rem;
+      font-weight: 600;
+    }
+    .host-status span {
+      color: var(--muted);
+      font-weight: 400;
     }
     .tabs {
       display: flex;
@@ -125,9 +144,9 @@
       flex-wrap: wrap;
       gap: 10px;
     }
-    input[type="text"], input[type="search"], input[type="url"] {
-      flex: 1 1 200px;
-      padding: 10px 12px;
+    input[type="text"], input[type="search"], input[type="url"], input[type="password"] {
+      flex: 1 1 180px;
+      padding: 9px 12px;
       border-radius: 9px;
       border: 1px solid var(--border);
       background: var(--bg);
@@ -135,9 +154,7 @@
       font-size: 0.9rem;
       outline: none;
     }
-    input:focus {
-      border-color: var(--primary);
-    }
+    input:focus { border-color: var(--primary); }
     .btn {
       border: 1px solid var(--border);
       background: var(--soft);
@@ -324,16 +341,27 @@
         <h1>Kairo Tournament</h1>
         <p class="subtitle">Register with your Roblox username &bull; Host invites players on Roblox</p>
       </div>
-      <div class="stats">
+      <div class="header-right">
         <span class="stat-pill" id="stat-total">0 Players</span>
         <span class="stat-pill" id="stat-invited">0 Invited</span>
         <span class="stat-pill" id="stat-ready">0 Ready</span>
       </div>
     </header>
 
+    <!-- Host Control Bar -->
+    <div class="host-bar">
+      <div class="host-status" id="host-status-text">
+        Host Control: Unlocked <span>(You have full control)</span>
+      </div>
+      <div id="host-controls-area" class="actions">
+        <input id="host-pin-input" type="password" maxlength="20" placeholder="Set or enter Host PIN..." style="max-width:170px;padding:6px 10px;font-size:0.82rem;" />
+        <button id="host-action-btn" type="button" class="btn btn-sm btn-primary">Lock with PIN</button>
+      </div>
+    </div>
+
     <nav class="tabs" aria-label="Navigation">
       <button type="button" class="tab-btn active" data-tab="register">1. Register</button>
-      <button type="button" class="tab-btn" data-tab="invites">2. Invite on Roblox</button>
+      <button type="button" class="tab-btn" id="tab-btn-invites" data-tab="invites">2. Invite on Roblox</button>
       <button type="button" class="tab-btn" data-tab="bracket">3. Bracket</button>
     </nav>
 
@@ -355,13 +383,13 @@
       <div class="card">
         <div class="toolbar">
           <h2 style="margin:0;">Registered Players</h2>
-          <button id="clear-all-btn" type="button" class="btn btn-sm btn-danger">Clear All</button>
+          <button id="clear-all-btn" type="button" class="btn btn-sm btn-danger host-only">Clear All</button>
         </div>
         <div id="roster-list" class="list"></div>
       </div>
     </section>
 
-    <!-- TAB 2: INVITE ON ROBLOX -->
+    <!-- TAB 2: INVITE ON ROBLOX (HOST ONLY) -->
     <section id="panel-invites" class="tab-panel hidden">
       <div class="card">
         <h2>Invite Players on Roblox</h2>
@@ -392,9 +420,9 @@
         <div class="toolbar">
           <div>
             <h2 style="margin:0;">Tournament Bracket</h2>
-            <p class="desc" style="margin:2px 0 0;">Click a player in any match to advance them.</p>
+            <p class="desc" id="bracket-desc" style="margin:2px 0 0;">Click a player in any match to advance them.</p>
           </div>
-          <button id="generate-bracket-btn" type="button" class="btn btn-primary">Generate Bracket</button>
+          <button id="generate-bracket-btn" type="button" class="btn btn-primary host-only">Generate Bracket</button>
         </div>
 
         <div id="champion-box" class="champion-box"></div>
@@ -406,7 +434,7 @@
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
   <script>
-    const STORAGE_KEY = 'kairo_tournament_v1';
+    const STORAGE_KEY = 'kairo_tournament_v2';
     let state = loadState();
     let activeTab = 'register';
     let activeFilter = 'all';
@@ -414,21 +442,27 @@
 
     function loadState() {
       try {
-        const raw = localStorage.getItem(STORAGE_KEY);
-        if (!raw) return { serverLink: '', players: [], bracket: [] };
+        const raw = localStorage.getItem(STORAGE_KEY) || localStorage.getItem('kairo_tournament_v1');
+        if (!raw) return { serverLink: '', hostPin: '', hostLocked: false, players: [], bracket: [] };
         const parsed = JSON.parse(raw);
         return {
           serverLink: parsed.serverLink || '',
+          hostPin: parsed.hostPin || '',
+          hostLocked: Boolean(parsed.hostLocked),
           players: Array.isArray(parsed.players) ? parsed.players : [],
           bracket: Array.isArray(parsed.bracket) ? parsed.bracket : []
         };
       } catch {
-        return { serverLink: '', players: [], bracket: [] };
+        return { serverLink: '', hostPin: '', hostLocked: false, players: [], bracket: [] };
       }
     }
 
     function saveState() {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    }
+
+    function isHost() {
+      return !state.hostLocked;
     }
 
     function showToast(msg) {
@@ -479,7 +513,40 @@
       document.body.removeChild(ta);
     }
 
+    function renderHostBar() {
+      const statusEl = document.getElementById('host-status-text');
+      const pinInput = document.getElementById('host-pin-input');
+      const actionBtn = document.getElementById('host-action-btn');
+      const inviteTabBtn = document.getElementById('tab-btn-invites');
+
+      if (isHost()) {
+        statusEl.innerHTML = 'Host Control: Unlocked <span>(You have full control)</span>';
+        pinInput.placeholder = state.hostPin ? 'Enter PIN to lock...' : 'Set Host PIN to lock...';
+        actionBtn.textContent = 'Lock Host Mode';
+        inviteTabBtn.classList.remove('hidden');
+      } else {
+        statusEl.innerHTML = 'Player View <span>(Host controls locked)</span>';
+        pinInput.placeholder = 'Enter Host PIN...';
+        actionBtn.textContent = 'Unlock Host';
+        inviteTabBtn.classList.add('hidden');
+        if (activeTab === 'invites') {
+          activeTab = 'register';
+        }
+      }
+
+      document.querySelectorAll('.host-only').forEach(el => {
+        el.classList.toggle('hidden', !isHost());
+      });
+
+      document.getElementById('bracket-desc').textContent = isHost()
+        ? 'Click a player in any match to advance them.'
+        : 'Live tournament bracket (only the Host can advance winners).';
+    }
+
     function renderAll() {
+      renderHostBar();
+      document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === activeTab));
+      document.querySelectorAll('.tab-panel').forEach(p => p.classList.toggle('hidden', p.id !== `panel-${activeTab}`));
       document.getElementById('stat-total').textContent = `${state.players.length} Players`;
       document.getElementById('stat-invited').textContent = `${state.players.filter(p => p.status === 'invited').length} Invited`;
       document.getElementById('stat-ready').textContent = `${state.players.filter(p => p.status === 'ready').length} Ready`;
@@ -508,7 +575,7 @@
             ${p.note ? `<span style="color:var(--muted);font-size:0.82rem;">(${escapeHtml(p.note)})</span>` : ''}
             ${statusLabel(p.status)}
           </div>
-          <button type="button" class="btn btn-sm btn-danger" data-remove="${p.id}">Remove</button>
+          ${isHost() ? `<button type="button" class="btn btn-sm btn-danger" data-remove="${p.id}">Remove</button>` : ''}
         </div>
       `).join('');
     }
@@ -543,6 +610,7 @@
     }
 
     function generateBracket() {
+      if (!isHost()) return showToast('Unlock Host Control first.');
       if (state.players.length < 2) {
         showToast('Register at least 2 players first.');
         return;
@@ -596,7 +664,7 @@
       const champBox = document.getElementById('champion-box');
       if (!state.bracket.length) {
         champBox.style.display = 'none';
-        wrap.innerHTML = '<div class="empty" style="width:100%;">No bracket yet. Click "Generate Bracket" above.</div>';
+        wrap.innerHTML = `<div class="empty" style="width:100%;">${isHost() ? 'No bracket yet. Click "Generate Bracket" above.' : 'Bracket not generated yet.'}</div>`;
         return;
       }
       const last = state.bracket[state.bracket.length - 1];
@@ -617,7 +685,7 @@
                 if (!player) return `<button type="button" class="slot" disabled>TBD</button>`;
                 if (player === 'BYE') return `<button type="button" class="slot" disabled>BYE</button>`;
                 const win = m.winner === player;
-                return `<button type="button" class="slot ${win ? 'winner' : ''}" data-r="${rIdx}" data-m="${mIdx}" data-p="${escapeHtml(player)}">${escapeHtml(player)}${win ? '<span>WIN</span>' : ''}</button>`;
+                return `<button type="button" class="slot ${win ? 'winner' : ''}" ${isHost() ? '' : 'disabled'} data-r="${rIdx}" data-m="${mIdx}" data-p="${escapeHtml(player)}">${escapeHtml(player)}${win ? '<span>WIN</span>' : ''}</button>`;
               };
               return `<div class="match-box">${slotHtml(m.p1)}${slotHtml(m.p2)}</div>`;
             }).join('')}
@@ -626,12 +694,42 @@
       }).join('');
     }
 
+    // Host Control toggle
+    document.getElementById('host-action-btn').addEventListener('click', () => {
+      const pinInput = document.getElementById('host-pin-input');
+      const val = pinInput.value.trim();
+
+      if (isHost()) {
+        if (!state.hostPin && !val) {
+          showToast('Enter a PIN first to lock Host Mode.');
+          return;
+        }
+        if (val) {
+          state.hostPin = val;
+        }
+        state.hostLocked = true;
+        pinInput.value = '';
+        saveState();
+        renderAll();
+        showToast('Host Mode locked (Player View)');
+      } else {
+        if (!val || val !== state.hostPin) {
+          showToast('Incorrect Host PIN');
+          return;
+        }
+        state.hostLocked = false;
+        pinInput.value = '';
+        saveState();
+        renderAll();
+        showToast('Host Control unlocked!');
+      }
+    });
+
     // Events
     document.querySelectorAll('.tab-btn').forEach(btn => {
       btn.addEventListener('click', () => {
         activeTab = btn.dataset.tab;
-        document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b === btn));
-        document.querySelectorAll('.tab-panel').forEach(p => p.classList.toggle('hidden', p.id !== `panel-${activeTab}`));
+        renderAll();
       });
     });
 
@@ -665,6 +763,7 @@
     });
 
     document.getElementById('roster-list').addEventListener('click', e => {
+      if (!isHost()) return;
       const btn = e.target.closest('button[data-remove]');
       if (!btn) return;
       state.players = state.players.filter(p => p.id !== btn.dataset.remove);
@@ -673,6 +772,7 @@
     });
 
     document.getElementById('clear-all-btn').addEventListener('click', () => {
+      if (!isHost()) return;
       state.players = [];
       state.bracket = [];
       saveState();
@@ -681,6 +781,7 @@
     });
 
     document.getElementById('server-link').addEventListener('input', e => {
+      if (!isHost()) return;
       state.serverLink = e.target.value.trim();
       saveState();
     });
@@ -710,6 +811,7 @@
     });
 
     document.getElementById('invite-list').addEventListener('click', e => {
+      if (!isHost()) return;
       const copyBtn = e.target.closest('button[data-copy]');
       if (copyBtn) {
         copyText(copyBtn.dataset.copy, `Copied ${copyBtn.dataset.copy}`);
@@ -728,6 +830,7 @@
     document.getElementById('generate-bracket-btn').addEventListener('click', generateBracket);
 
     document.getElementById('bracket-wrap').addEventListener('click', e => {
+      if (!isHost()) return;
       const slot = e.target.closest('.slot[data-p]');
       if (!slot) return;
       const r = Number(slot.dataset.r), m = Number(slot.dataset.m), p = slot.dataset.p;
