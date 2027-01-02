@@ -590,6 +590,11 @@ create policy "Public update state" on public.kairo_state for update using (true
     }
 
     function copyText(text, msg) {
+      if (window.AndroidBridge && typeof window.AndroidBridge.copyText === 'function') {
+        window.AndroidBridge.copyText(text);
+        showToast(msg);
+        return;
+      }
       if (navigator.clipboard && navigator.clipboard.writeText) {
         navigator.clipboard.writeText(text).then(() => showToast(msg)).catch(() => fallbackCopy(text, msg));
       } else {
@@ -870,6 +875,10 @@ create policy "Public update state" on public.kairo_state for update using (true
     }
 
     document.getElementById('copy-player-link-btn').addEventListener('click', () => {
+      if (window.location.protocol === 'file:') {
+        copyText('https://binadiganesh48-cmd.github.io/kairo-tournament/?mode=player', 'Copied Player Registration Link!');
+        return;
+      }
       const url = new URL(window.location.href);
       url.searchParams.set('mode', 'player');
       copyText(url.toString(), 'Copied Player Registration Link!');
